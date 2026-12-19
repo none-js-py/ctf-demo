@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Operation Vault - Control room</title>
+<link rel="stylesheet" href="/web/common.css">
+<style>
+.w{max-width:1280px;margin:0 auto;padding:12px}
+#hdr{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px}#hdr h1{flex:1;min-width:200px}
+#clock{font:800 34px ui-monospace,monospace;color:var(--gold)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button{background:transparent;color:var(--mut);border:1px solid var(--bd)}
+.tabs button.on{background:var(--ac);color:#06140c;border-color:var(--ac)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
+.crew{cursor:default}.crew.help{border-color:var(--warn)}.crew.yellow{border-color:var(--gold)}.crew.red{border-color:var(--bad)}
+.crew .ch{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:6px}
+.pc{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.pc .pill b{color:var(--tx)}
+.mem{font-size:14px;color:var(--mut)}.dot{color:#5a6b61}.dot.on{color:var(--ac)}.dot.off{text-decoration:line-through}
+.q{border-color:var(--warn);margin-bottom:10px}.q .item{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--bd)}
+.q .item:last-child{border:0}
+.modal{position:fixed;inset:0;background:#000b;z-index:40;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px}
+.modal .box{background:var(--card);border:1px solid var(--ac);border-radius:16px;padding:18px;max-width:760px;width:100%}
+.sec{border-top:1px solid var(--bd);margin-top:12px;padding-top:10px}.sec h4{margin:0 0 6px;color:var(--gold)}
+.sec .row{margin:6px 0}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+.log div{padding:4px 0;border-bottom:1px solid var(--bd);font-size:14px}
+details{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:8px 12px;margin-bottom:8px}summary{cursor:pointer;font-weight:700}
+#gate{position:fixed;inset:0;background:var(--bg);z-index:60;display:flex;align-items:center;justify-content:center}
+#gate .card{width:min(92vw,380px)}
+.big{font:800 22px ui-monospace,monospace}
+</style></head><body>
+<div id="gate"><div class="card"><h1 id="gtitle">Control room</h1><p class="muted" id="grole"></p><div class="row grow"><input id="pw" type="password" placeholder="Password"><button id="login">Enter</button></div><div class="msg no" id="gmsg"></div></div></div>
+<div class="w" id="app" hidden>
+  <div id="hdr"><h1 id="ttl">CONTROL ROOM</h1><span class="pill" id="phase"></span><span class="pill" id="online"></span><div id="clock">--:--</div></div>
+  <div class="row" id="main"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="view"></div>
+</div>
+<div class="modal" id="modal" hidden><div class="box" id="mbox"></div></div>
+<script src="/web/common.js"></script>
+<script>
+const ROLE_HINT=location.pathname.startsWith('/ref')?'ref':'admin';
+let PW=sessionStorage.vpw||'',S=null,TAB='dash',MC=null,SOL=null,base={rem:0,at:0,run:false},uiKey='';
+$('#grole').textContent=ROLE_HINT==='ref'?'Referee view':'Admin';
+async function post(action,extra){
+  const r=await api('/api/admin',Object.assign({pw:PW,action},extra||{}));
+  if(!r.ok)toast(r.msg||'Error',4000);else if(r.msg&&r.msg!=='Done.')toast(r.msg,3000);
+  await refresh();return r;
+}
+$('#login').onclick=async()=>{PW=$('#pw').value;const r=await api('/api/admin/state?pw='+encodeURIComponent(PW));
+  if(!r.ok){$('#gmsg').textContent=r.msg||'Wrong password';return}sessionStorage.vpw=PW;enter(r)};
+$('#pw').onkeydown=e=>{if(e.key==='Enter')$('#login').click()};
+async function boot(){await loadTheme();if(PW){const r=await api('/api/admin/state?pw='+encodeURIComponent(PW));if(r.ok){enter(r);return}}$('#gate').hidden=false}
+function enter(r){S=r;$('#gate').remove();$('#app').hidden=false;$('#ttl').textContent=(r.role==='admin'?'CONTROL ROOM':'REFEREE')+' \u00b7 OPERATION VAULT';buildTabs();renderAll();setInterval(refresh,1500);setInterval(clock,500)}
+async function refresh(){const r=await api('/api/admin/state?pw='+encodeURIComponent(PW));if(r.ok){S=r;renderAll()}else if(r.auth===false){sessionStorage.removeItem('vpw');location.reload()}}
+function buildTabs(){
+  const t=S.role==='admin'?[['dash','Dashboard'],['crews','Crews'],['ctl','Control'],['sol','Solutions'],['log','Log']]:[['dash','Dashboard'],['sol','Solutions']];
+  $('#tabs').innerHTML=t.map(x=>'<button data-tab="'+x[0]+'" class="'+(x[0]===TAB?'on':'')+'">'+x[1]+'</button>').join('');
+  $$('[data-tab]').forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;SOL=null;buildTabs();uiKey='';renderAll()});
+}
+function clock(){if(!S)return;let r=base.rem-(base.run?(performance.now()-base.at)/1000:0);$('#clock').textContent=fmt(Math.max(0,r))}
+const PH={lobby:['Lobby - not started',''],running:['RUNNING','on'],paused:['PAUSED','warn'],police:['POLICE COUNTDOWN','red'],over:['FINISHED','']};
+function renderAll(){
+  base={rem:S.remaining,at:performance.now(),run:S.phase==='running'||S.phase==='police'};clock();
+  $('#phase').textContent=PH[S.phase][0]+(S.mult>1?' \u00b7 x'+S.mult:'')+(S.blind>0?' \u00b7 blackout '+S.blind+'s':'');$('#phase').className='pill '+PH[S.phase][1];
+  $('#online').textContent=S.online+' / '+S.total_players+' agents online';
+  if(S.role==='admin'){const p=S.phase;
+    $('#main').innerHTML=(p==='lobby'?'<button id="b-start" class="gold">&#9654; START THE HEIST</button>':'')+(p==='running'?'<button id="b-pause" class="alt">&#9208; Pause</button>':'')+(p==='paused'?'<button id="b-resume">&#9654; Resume</button>':'')+
+     ((p==='running'||p==='paused'||p==='police')?'<button class="alt" id="b-p5">+5 min</button><button class="alt bad" id="b-end">End now</button>':'')+
+     '<a class="btn alt" href="/board" target="_blank">Open projector &#8599;</a>';
+    const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=fn};
+    on('b-start',()=>{if(S.crews.length&&confirm('Start the heist for '+S.crews.length+' crews?'))post('start')});on('b-pause',()=>post('pause'));on('b-resume',()=>post('resume'));
+    on('b-p5',()=>post('add_time',{minutes:5}));on('b-end',()=>{if(confirm('End the game now?'))post('end')});
+  }
+  const key=TAB+'|'+(MC||'');
+  if(TAB==='dash')dash();else if(TAB==='crews')crewsTab();else if(TAB==='ctl')ctl();else if(TAB==='sol')sol();else if(TAB==='log')logTab();
+  if(MC)modalLive();
+}
+/* ---------------- dashboard ---------------- */
+function stuckClass(c){if(S.phase!=='running'&&S.phase!=='police'||c.cracked!==null)return '';return c.since>=S.settings.red*60?'red':c.since>=S.settings.yellow*60?'yellow':''}
+function crewCard(c){
+  const n=S.locks.length,st=stuckClass(c);
+  const pcs=c.pieces?c.pieces.map(p=>'<span class="pill'+(p.solved?' on':'')+'"><b>'+p.label+'</b> '+(p.solved?'&#10003; ':'')+esc(p.owners.join(' & ')||'nobody')+'</span>').join(''):'';
+  return '<div class="card crew '+(c.help?'help ':'')+st+'"><div class="ch"><b class="big">'+esc(c.name)+'</b><span class="meta">'+(c.cracked!==null?'&#128176; CRACKED':'Lock '+(c.cur+1)+'/'+n+' &middot; '+esc(c.lock_title||''))+'</span></div>'+
+   '<div class="hp'+(c.integrity<35?' low':'')+'"><i style="width:'+c.integrity+'%"></i></div><div class="meta">Integrity '+c.integrity+'% &middot; hints '+c.hints+' &middot; wrong '+c.wrong+(c.frozen?' &middot; &#129482; '+c.frozen+'s':'')+'</div>'+
+   '<div class="pc">'+pcs+'</div><div class="mem">'+c.members.map(m=>'<span class="dot '+(m.online?'on ':'')+(m.active?'':'off')+'">&#9679;</span> '+esc(m.name)+(m.pieces.length?' ('+m.pieces.join('')+')':'')).join(' &nbsp; ')+'</div>'+
+   (st?'<div class="pill '+(st==='red'?'red':'warn')+'" style="margin-top:6px">&#9201; '+fmt(c.since)+' without progress</div>':'')+
+   '<div class="row" style="margin-top:8px"><button class="sm" data-open="'+c.id+'">Hints &amp; actions</button></div></div>';
+}
+function dash(){
+  const q=S.queue.map(id=>S.crews.find(c=>c.id===id));
+  let h=q.length?'<div class="card q"><b>&#127384; Help requests ('+q.length+')</b>'+q.map(c=>'<div class="item"><b>'+esc(c.name)+'</b><span class="meta">Lock '+c.help.lock+' &middot; waiting '+fmt(c.help.wait)+(c.help.note?' &middot; "'+esc(c.help.note)+'"':'')+'</span><button class="sm" data-open="'+c.id+'">Help them</button><button class="sm alt" data-resolve="'+c.id+'">Mark resolved</button></div>').join('')+'</div>':'';
+  h+=S.crews.length?'<div class="grid">'+S.crews.map(crewCard).join('')+'</div>':'<div class="card">No crews yet.'+(S.role==='admin'?' Go to the <b>Crews</b> tab and import your roster.':'')+'</div>';
+  $('#view').innerHTML=h;wireDash();
+}
+function wireDash(){
+  $$('[data-open]').forEach(b=>b.onclick=()=>openCrew(b.dataset.open));
+  $$('[data-resolve]').forEach(b=>b.onclick=()=>post('answer_help',{crew:b.dataset.resolve}));
+}
+/* ---------------- crew modal ---------------- */
+function openCrew(id){MC=id;$('#modal').hidden=false;modalBuild()}
+function closeModal(){MC=null;$('#modal').hidden=true}
+$('#modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
+function modalLive(){const c=S.crews.find(x=>x.id===MC);if(!c){closeModal();return}const l=$('#mlive');if(l)l.innerHTML='Integrity '+c.integrity+'% &middot; '+(c.cracked!==null?'CRACKED':'Lock '+(c.cur+1)+'/'+S.locks.length)+(c.help?' &middot; <b class="gold">asking for help</b>':'')+' &middot; '+(c.pieces?c.pieces.map(p=>p.label+(p.solved?'\u2713':'\u2022')).join(' '):'')}
+function modalBuild(){
+  const c=S.crews.find(x=>x.id===MC);if(!c){closeModal();return}const adm=S.role==='admin';
+  let h='<div class="row" style="justify-content:space-between"><h2>'+esc(c.name)+'</h2><button class="alt sm" id="mclose">Close</button></div><div class="meta" id="mlive"></div>';
+  if(c.help)h+='<div class="banner" style="margin-top:8px">&#127384; '+esc(c.help.by)+' asks: '+esc(c.help.note||'(no note)')+'</div>';
+  if(c.pieces){
+    h+='<div class="sec"><h4>Pre-written hints for '+esc(c.lock_title)+'</h4>';
+    c.pieces.forEach(p=>{h+='<div class="row"><b>'+p.label+' '+esc(p.role)+'</b> <span class="meta">('+esc(p.owners.join(' & '))+(p.solved?', solved':'')+')</span></div><div class="row">'+
+      p.hints.map((t,i)=>'<button class="sm alt" data-tier="'+p.idx+','+(i+1)+'" title="'+esc(t)+'">Hint '+(i+1)+(i<p.used?' (shown)':'')+'</button>').join('')+
+      '<label class="meta"><input type="checkbox" class="free" checked style="width:auto"> free</label></div>'});
+    h+='<div class="meta">Hover a button to read the hint. Tick "free" to send without vault repair; untick to apply the normal repair cost.</div></div>';
+  }
+  h+='<div class="sec"><h4>Message to this crew</h4><textarea id="mtext" rows="2" placeholder="Write a custom hint or message..."></textarea><div class="row"><button id="msend">Send</button><label class="meta">vault repair <select id="mcost"><option value="0">0% (free)</option><option value="2">2%</option><option value="4">4%</option></select></label>'+(c.help?'<button class="alt" id="mresolve">Mark help resolved</button>':'')+'</div></div>';
+  if(adm){
+    h+='<div class="sec"><h4>Progress</h4><div class="row"><button class="alt sm" id="mskip">&#9197; Skip current lock</button>'+(c.pieces?c.pieces.filter(p=>!p.solved).map(p=>'<button class="alt sm" data-unlock="'+p.idx+'">Unlock piece '+p.label+'</button>').join(''):'')+'</div>'+
+     '<div class="row"><span class="meta">Vault:</span>'+[['-10','Repair 10%'],['-5','Repair 5%'],['5','Damage 5%'],['10','Damage 10%']].map(x=>'<button class="alt sm" data-dmg="'+x[0]+'">'+x[1]+'</button>').join('')+'</div>'+
+     '<div class="row"><button class="alt sm" id="mfreeze">&#129482; Freeze 30s</button><button class="alt sm" id="munfreeze">Unfreeze</button><button class="alt sm" id="mundo"'+(S.can_undo?'':' disabled')+'>&#8630; Undo last admin change</button></div></div>';
+    h+='<div class="sec"><h4>Agents</h4>'+c.members.map(m=>'<div class="row"><span class="dot '+(m.online?'on':'')+'">&#9679;</span> <b>'+esc(m.name)+'</b> <span class="meta">'+(m.active?'present':'ABSENT')+'</span><button class="alt sm" data-tog="'+esc(m.name)+'">Mark '+(m.active?'absent':'present')+'</button>'+
+      '<select data-mvsel="'+esc(m.name)+'"><option value="">Move to...</option>'+S.crews.filter(x=>x.id!==c.id).map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select></div>').join('')+
+      '<div class="row grow"><input id="newmem" placeholder="Add an agent"><button class="alt sm" id="addmem">Add</button></div><div class="meta">If an agent is absent, their pieces are shared out among the others automatically.</div></div>';
+  }
+  $('#mbox').innerHTML=h;
+  const g=id=>$('#'+id),on=(id,fn)=>{const e=g(id);if(e)e.onclick=fn};
+  on('mclose',closeModal);
+  $$('[data-tier]').forEach(b=>b.onclick=async()=>{const [j,t]=b.dataset.tier.split(',');const free=b.parentElement.querySelector('.free').checked;await post('tier_hint',{crew:c.id,lock:c.cur,piece:+j,tier:+t,cost:free?0:[1,2,4][t-1]});modalBuild()});
+  on('msend',async()=>{const t=g('mtext').value.trim();if(!t)return;await post('hint',{crew:c.id,text:t,cost:+g('mcost').value});g('mtext').value='';modalBuild()});
+  on('mresolve',async()=>{await post('answer_help',{crew:c.id});modalBuild()});
+  on('mskip',async()=>{if(confirm('Open the current lock for '+c.name+'?')){await post('skip_lock',{crew:c.id});modalBuild()}});
+  $$('[data-unlock]').forEach(b=>b.onclick=async()=>{await post('unlock_piece',{crew:c.id,lock:c.cur,piece:+b.dataset.unlock});modalBuild()});
+  $$('[data-dmg]').forEach(b=>b.onclick=async()=>{await post('damage',{crew:c.id,amount:+b.dataset.dmg})});
+  on('mfreeze',()=>post('freeze',{crew:c.id,seconds:30}));on('munfreeze',()=>post('unfreeze',{crew:c.id}));
+  on('mundo',async()=>{await post('undo');modalBuild()});
+  $$('[data-tog]').forEach(b=>b.onclick=async()=>{await post('member_toggle',{crew:c.id,member:b.dataset.tog});modalBuild()});
+  $$('[data-mvsel]').forEach(s=>s.onchange=async()=>{if(s.value){await post('move_member',{crew:c.id,member:s.dataset.mvsel,to:s.value});modalBuild()}});
+  on('addmem',async()=>{const t=g('newmem').value.trim();if(t){await post('add_member',{crew:c.id,text:t});modalBuild()}});
+  modalLive();
+}
+/* ---------------- crews tab ---------------- */
+function crewsTab(){
+  if($('#roster')&&uiKey==='crews'){ $('#crewtable').innerHTML=crewTable();wireCrewTable();return }
+  uiKey='crews';
+  $('#view').innerHTML='<div class="card"><h3 class="gold">Players join at: <span class="big">'+esc(S.url)+'</span></h3><p class="muted">Write this address on the board. Everyone must be on the same Wi-Fi.</p></div>'+
+   '<div class="card" style="margin-top:12px"><h3>1. Import your crews</h3><p class="muted">One crew per line, then a colon, then the agents separated by commas. Example:<br><code>Falcons: Sara, Omar, Lina</code></p>'+
+   '<textarea id="roster" rows="6" placeholder="Falcons: Sara, Omar, Lina&#10;404 Team: Yassine, Hiba, Adam"></textarea><div class="row"><button id="imp">Import crews</button><span class="meta">Importing again adds missing agents and never deletes anything.</span></div>'+
+   '<div class="row grow" style="margin-top:8px"><input id="onecrew" placeholder="...or add one empty crew"><button class="alt" id="addcrew">Add crew</button></div></div>'+
+   '<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h3>2. Crews and PINs</h3><a class="btn alt" target="_blank" href="/slips?pw='+encodeURIComponent(PW)+'">&#128424; Print PIN slips</a></div><div id="crewtable">'+crewTable()+'</div></div>';
+  $('#imp').onclick=async()=>{const r=await post('import_roster',{text:$('#roster').value});if(r.ok)$('#roster').value=''};
+  $('#addcrew').onclick=async()=>{const r=await post('add_crew',{text:$('#onecrew').value});if(r.ok)$('#onecrew').value=''};
+  wireCrewTable();
+}
+function crewTable(){return S.crews.length?'<table><tr><th>Crew</th><th>PIN</th><th>Agents</th><th></th></tr>'+S.crews.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td class="big">'+esc(c.pin)+'</td><td>'+c.members.map(m=>esc(m.name)+(m.active?'':' (absent)')).join(', ')+'</td><td><button class="alt sm" data-open="'+c.id+'">Manage</button> '+(S.phase==='lobby'?'<button class="alt sm bad" data-del="'+c.id+'">Delete</button>':'')+'</td></tr>').join('')+'</table>':'<p class="muted">No crews yet.</p>'}
+function wireCrewTable(){wireDash();$$('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete this crew?'))post('delete_crew',{crew:b.dataset.del})})}
+/* ---------------- control tab ---------------- */
+function ctl(){
+  if(uiKey==='ctl'){$('#locksctl').innerHTML=lockCtl();wireLocks();return}
+  uiKey='ctl';
+  $('#view').innerHTML='<div class="grid">'+
+   '<div class="card"><h3 class="gold">Events</h3><div class="row"><button id="e-x2">&#9889; Double damage 60s</button><button id="e-blind" class="alt">&#128374; Blackout 2 min</button><button id="e-siren" class="alt">&#128680; Siren</button><button id="e-meme" class="alt">&#129313; Meme drop</button></div>'+
+   '<p class="meta">Blackout hides scores on the projector (and the server stops sending them). Great for a dramatic last 10 minutes.</p></div>'+
+   '<div class="card"><h3 class="gold">Broadcast</h3><div class="row grow"><input id="bc" placeholder="Message for all screens"><button id="bcs">Send</button></div><p class="meta">Appears on the projector and on every agent\'s laptop.</p></div>'+
+   '<div class="card"><h3 class="gold">Projector scene</h3><div class="row"><button class="alt" data-scene="vaults">Vaults</button><button class="alt" data-scene="leaderboard">Leaderboard</button><button class="alt" data-scene="podium">Podium</button></div>'+
+   '<div class="row grow" style="margin-top:8px"><select id="spcrew">'+S.crews.map(c=>'<option value="'+c.id+'">'+esc(c.name)+'</option>').join('')+'</select><button class="alt" id="sp">Spotlight</button></div>'+
+   '<div class="row grow" style="margin-top:8px"><input id="antext" placeholder="Big announcement text"><button class="alt" id="an">Show</button></div></div>'+
+   '<div class="card"><h3 class="gold">Locks</h3><p class="meta">Hold a lock to stop all crews from opening it until you release it (useful to wait for slower crews).</p><div id="locksctl">'+lockCtl()+'</div></div>'+
+   '<div class="card"><h3 class="gold">Timing</h3><div class="row"><label>Duration (min) <input id="sdur" type="number" min="1" style="width:90px" value="'+S.settings.duration+'"'+(S.phase==='lobby'?'':' disabled')+'></label><label>Police countdown (s) <input id="spol" type="number" min="10" style="width:90px" value="'+S.settings.police+'"></label><button class="alt" id="ssave">Save</button></div>'+
+   '<div class="row" style="margin-top:8px"><button class="alt" data-add="-5">-5 min</button><button class="alt" data-add="5">+5 min</button><button class="alt" data-add="10">+10 min</button></div></div>'+
+   '<div class="card"><h3 class="gold">Between groups</h3><p class="meta">Results are saved to the <code>results</code> folder automatically at the end of every game.</p><div class="row"><a class="btn alt" href="/export?pw='+encodeURIComponent(PW)+'">&#11015; Download results (CSV)</a></div>'+
+   '<div class="row" style="margin-top:8px"><button class="alt bad" id="rp">Reset progress (keep crews)</button><button class="bad" id="ng">New group (clear everything)</button></div></div></div>';
+  const on=(id,fn)=>{const e=$('#'+id);if(e)e.onclick=fn};
+  on('e-x2',()=>post('x2',{seconds:60}));on('e-blind',()=>post('blind',{seconds:120}));on('e-siren',()=>post('siren'));on('e-meme',()=>post('meme'));
+  on('bcs',async()=>{const r=await post('broadcast',{text:$('#bc').value});if(r.ok)$('#bc').value=''});
+  $$('[data-scene]').forEach(b=>b.onclick=()=>post('scene',{name:b.dataset.scene}));
+  on('sp',()=>post('scene',{name:'spotlight',crew:$('#spcrew').value}));on('an',()=>post('scene',{name:'announce',text:$('#antext').value}));
+  on('ssave',()=>post('settings',{duration:+$('#sdur').value,police:+$('#spol').value}));
+  $$('[data-add]').forEach(b=>b.onclick=()=>post('add_time',{minutes:+b.dataset.add}));
+  on('rp',()=>{if(confirm('Reset everyone\'s progress? Crews and PINs stay. Results are saved first.'))post('reset_progress')});
+  on('ng',()=>{if(confirm('Start a NEW GROUP? All crews and progress are removed (results are saved first).'))post('new_group')});
+  wireLocks();
+}
+function lockCtl(){return S.locks.map((l,i)=>'<div class="row"><b>Lock '+(i+1)+'</b> '+esc(l.title)+' <button class="sm alt" data-lk="'+i+'" data-en="'+(l.enabled?0:1)+'">'+(l.enabled?'Hold':'Release')+'</button></div>').join('')}
+function wireLocks(){$$('[data-lk]').forEach(b=>b.onclick=()=>post('lock_enable',{lock:+b.dataset.lk,enabled:b.dataset.en==='1'}))}
+/* ---------------- solutions ---------------- */
+let SOLBUSY=false;
+async function sol(){
+  if(SOL||SOLBUSY)return;
+  SOLBUSY=true;$('#view').innerHTML='<div class="card">Loading...</div>';
+  const r=await api('/api/admin/solutions?pw='+encodeURIComponent(PW));SOL=r.crews||[];SOLBUSY=false;
+  $('#view').innerHTML='<p class="muted">Cheat sheet for referees. Every crew has DIFFERENT data, so answers differ. Keep this private!</p>'+(SOL.length?SOL.map(c=>'<details><summary>'+esc(c.crew)+'</summary>'+c.locks.map((l,i)=>'<h4 class="gold" style="margin:10px 0 4px">Lock '+(i+1)+': '+esc(l.title)+' <span class="pill">'+esc(l.kind)+'</span></h4><table>'+l.pieces.map(p=>'<tr><td><b>'+p.label+'</b> '+esc(p.role)+'</td><td class="big">'+esc(p.answer)+'</td><td class="meta">'+esc(p.owners.join(' & '))+'</td></tr>').join('')+'<tr><td><b>LOCK CODE</b></td><td class="big gold" colspan="2">'+esc(l.code)+'</td></tr></table>').join('')+'</details>').join(''):'<div class="card">No crews yet.</div>');
+}
+/* ---------------- log ---------------- */
+function logTab(){
+  uiKey='log';
+  $('#view').innerHTML='<div class="grid"><div class="card"><h3 class="gold">Admin log</h3><div class="log">'+(S.audit.map(a=>'<div><span class="meta">'+new Date(a.t*1000).toLocaleTimeString()+'</span> <b>'+esc(a.who)+'</b> '+esc(a.text)+'</div>').join('')||'<div class="muted">Nothing yet.</div>')+'</div><div class="row" style="margin-top:8px"><button class="alt" id="undo"'+(S.can_undo?'':' disabled')+'>&#8630; Undo last crew change</button></div><p class="meta">Undo restores that crew to how it was just before your last change. Use it right after a mistake.</p></div>'+
+   '<div class="card"><h3 class="gold">Game events</h3><div class="log">'+(S.events.map(e=>'<div><span class="meta">'+new Date(e.t*1000).toLocaleTimeString()+'</span> '+esc(e.text)+'</div>').join('')||'<div class="muted">Nothing yet.</div>')+'</div></div></div>';
+  $('#undo').onclick=()=>post('undo');
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&MC)closeModal()});
+boot();
+</script></body></html>

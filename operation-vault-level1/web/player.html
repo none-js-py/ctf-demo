@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Operation Vault - Agent</title>
+<link rel="stylesheet" href="/web/common.css">
+<style>
+.w{max-width:920px;margin:0 auto;padding:12px}
+#head{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+#head .v{width:74px;height:74px}#head .grow{flex:1;min-width:180px}
+#clock{font:800 30px ui-monospace,monospace;color:var(--gold)}
+.steps{display:flex;gap:6px;margin:10px 0}.steps span{flex:1;height:10px;border-radius:5px;background:var(--bd)}
+.steps span.done{background:var(--ac)}.steps span.cur{background:var(--gold)}
+.banner{padding:10px 14px;border-radius:12px;margin:8px 0;font-weight:600;border:1px solid var(--gold);background:#2a2208}
+.banner.win{border-color:var(--ac);background:#0d2a1a;font-size:20px}.banner.warn{border-color:var(--bad);background:#2a0d0d}
+.story{border-left:4px solid var(--gold);padding-left:12px;margin:8px 0}
+.piece{margin-top:12px}.ph{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.badge{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:9px;background:var(--ac);color:#06140c;font:800 18px ui-monospace,monospace}
+.piece.solved{border-color:var(--ac)}.pbody p{margin:6px 0}
+.hintbox{background:#1c1805;border:1px dashed var(--gold);border-radius:10px;padding:8px 12px;margin:8px 0;white-space:pre-wrap;font-size:15px}
+.frag{font:800 22px ui-monospace,monospace;color:var(--ac);margin:8px 0}
+.crewstat{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.crewstat .pill b{color:var(--tx)}
+.msg{min-height:22px;font-size:15px;margin-top:6px}
+.done-lock{padding:8px 12px;margin:6px 0;color:var(--mut)}
+.hq{border:1px solid var(--gold);border-radius:12px;padding:8px 12px;margin:6px 0;background:#1c1805}
+#login .card{margin-top:14px}
+</style></head><body><div class="w">
+<div id="login" hidden>
+  <h1>&gt;_ <span class="evt">OPERATION VAULT</span></h1>
+  <p class="muted" id="lvl"></p>
+  <div class="card">
+    <p><b>Join your crew</b></p>
+    <div class="row grow"><select id="crewsel"></select></div>
+    <div class="row grow" style="margin-top:8px"><select id="namesel"></select></div>
+    <div class="row grow" style="margin-top:8px" id="newname" hidden><input id="myname" placeholder="Type your first name" maxlength="24"></div>
+    <div class="row grow" style="margin-top:8px"><input id="pin" placeholder="Crew PIN (from your slip)" inputmode="numeric" maxlength="8"><button id="joinbtn">Join the heist</button></div>
+    <div class="msg no" id="loginmsg"></div>
+  </div>
+</div>
+<div id="game" hidden>
+  <div id="head"><div class="v" id="mv"></div>
+    <div class="grow"><h2 id="crewname"></h2><div class="meta" id="agent"></div><div class="hp" id="hp"><i></i></div><div class="meta" id="integ"></div></div>
+    <div id="clock">--:--</div></div>
+  <div id="banners"></div>
+  <div class="steps" id="steps"></div>
+  <div id="locks"></div>
+  <div class="row" style="margin:14px 0"><button class="alt" id="helpbtn">&#127384; Call HQ for help</button><button class="link" id="logout">Leave</button></div>
+  <div id="inbox"></div>
+</div>
+</div>
+<script src="/web/common.js"></script>
+<script>
+let TOKEN=localStorage.vtoken||'',PUB=null,last='',seen=+(localStorage.vseen||0),ME=null,base={rem:0,at:0,run:false};
+const lsel=(a)=>a.map(x=>'<option value="'+esc(x.v)+'">'+esc(x.t)+'</option>').join('');
+async function init(){
+  PUB=await loadTheme();
+  $$('.evt').forEach(e=>e.textContent=PUB.event||'OPERATION VAULT');$('#lvl').textContent=(PUB.club||'')+(PUB.level?' - '+PUB.level:'');
+  if(TOKEN){const r=await api('/api/me?t='+encodeURIComponent(TOKEN));if(r.ok){start();return}if(!r.offline){TOKEN='';localStorage.removeItem('vtoken')}}
+  showLogin();
+}
+function showLogin(){
+  $('#login').hidden=false;$('#game').hidden=true;
+  if(!PUB.crews.length){$('#loginmsg').textContent='No crews yet. Ask an organizer to create your crew.';return}
+  $('#crewsel').innerHTML=lsel([{v:'',t:'Choose your crew...'}].concat(PUB.crews.map(c=>({v:c.id,t:c.name}))));
+  $('#crewsel').onchange=fillNames;fillNames();
+}
+function fillNames(){
+  const c=PUB.crews.find(x=>x.id===$('#crewsel').value);
+  $('#namesel').innerHTML=lsel([{v:'',t:c?'Choose your name...':'(choose a crew first)'}].concat(c?c.members.map(m=>({v:m,t:m})):[],c?[{v:'__new',t:'My name is not in the list'}]:[]));
+  $('#namesel').onchange=()=>{$('#newname').hidden=$('#namesel').value!=='__new'};
+  $('#newname').hidden=true;
+}
+$('#joinbtn').onclick=async()=>{
+  const nm=$('#namesel').value==='__new'?$('#myname').value.trim():$('#namesel').value;
+  const r=await api('/api/join',{crew:$('#crewsel').value,name:nm,pin:$('#pin').value});
+  if(!r.ok){$('#loginmsg').textContent=r.msg;return}
+  TOKEN=r.token;localStorage.vtoken=TOKEN;start();
+};
+function start(){$('#login').hidden=true;$('#game').hidden=false;poll();setInterval(poll,2000);setInterval(clock,500)}
+$('#logout').onclick=()=>{localStorage.removeItem('vtoken');location.reload()};
+$('#helpbtn').onclick=async()=>{const note=prompt('What is blocking you? (optional, one short line)','');if(note===null)return;const r=await api('/api/help',{t:TOKEN,note});toast(r.msg);poll()};
+function clock(){if(!ME)return;let r=base.rem-(base.run?(performance.now()-base.at)/1000:0);$('#clock').textContent=fmt(Math.max(0,r))}
+async function poll(){
+  const r=await api('/api/me?t='+encodeURIComponent(TOKEN));
+  if(r.offline){toast('Connection lost - retrying...',2500);return}
+  if(!r.ok){if(r.expired){localStorage.removeItem('vtoken');location.reload()}return}
+  ME=r;base={rem:r.remaining,at:performance.now(),run:r.phase==='running'||r.phase==='police'};clock();
+  const msgs=r.msgs.filter(m=>m.id>seen);
+  if(msgs.length){seen=msgs[msgs.length-1].id;localStorage.vseen=seen;toast('HQ: '+msgs[msgs.length-1].text,9000)}
+  const sig=JSON.stringify(Object.assign({},r,{remaining:0,police:0,frozen:r.frozen>0}));
+  if(sig===last)return;last=sig;render(r);
+}
+function banners(r){
+  const b=[];
+  if(r.phase==='lobby')b.push('<div class="banner">&#9203; Waiting for the heist to begin. Open Thonny or IDLE and get ready!</div>');
+  if(r.phase==='paused')b.push('<div class="banner">&#9208; The game is paused by HQ.</div>');
+  if(r.phase==='police'&&!r.cracked)b.push('<div class="banner warn">&#128660; Another crew cracked the vault! Police arrive soon - keep fighting for 2nd and 3rd place!</div>');
+  if(r.cracked&&r.won)b.push('<div class="banner win">&#127942; YOUR CREW CRACKED THE VAULT FIRST AND WINS EVERYTHING!</div>');
+  else if(r.cracked)b.push('<div class="banner win">&#128176; Your crew cracked the vault! Amazing work, agents!</div>');
+  else if(r.phase==='over'&&r.won)b.push('<div class="banner win">&#127942; Time is up and YOUR CREW did the most damage: YOU WIN!</div>');
+  if(r.phase==='over'&&!r.cracked)b.push('<div class="banner">&#127937; The heist is over. Great effort, agents! Watch the big screen for the results.</div>');
+  if(r.frozen>0)b.push('<div class="banner warn">&#129482; HQ froze your crew for a moment. Take a breath and talk to each other.</div>');
+  if(r.blind)b.push('<div class="banner">&#128374; BLACKOUT: scores are hidden. Keep going!</div>');
+  return b.join('');
+}
+function pieceHTML(p,li,run){
+  const hints=p.hints.map((h,i)=>'<div class="hintbox">&#128161; Hint '+(i+1)+':\n'+esc(h)+'</div>').join('');
+  if(p.solved)return '<div class="card piece solved"><div class="ph"><span class="badge">'+p.label+'</span><b>'+esc(p.role)+'</b> <span class="ok">&#10003; solved</span></div><div class="frag">Your fragment: '+esc(p.fragment)+'</div><div class="muted">Tell your crew! They need it.</div></div>';
+  return '<div class="card piece"><div class="ph"><span class="badge">'+p.label+'</span><b>'+esc(p.role)+'</b></div><div class="pbody">'+p.html+'</div>'+
+   '<p><a class="btn alt" href="'+esc(p.file.url)+'" download>&#11015; Download '+esc(p.file.name)+'</a></p>'+hints+
+   '<div class="row grow"><input id="ans'+p.idx+'" placeholder="Type your fragment" autocomplete="off" autocapitalize="off" spellcheck="false"><button data-sub="'+li+','+p.idx+'"'+(run?'':' disabled')+'>Submit</button></div><div class="msg" id="m'+p.idx+'"></div>'+
+   (p.next_cost!==null?'<button class="link" data-hint="'+li+','+p.idx+'"'+(run?'':' disabled')+'>&#128161; I need a hint (the vault repairs '+p.next_cost+'%)</button>':'')+'</div>';
+}
+function render(r){
+  const act=document.activeElement,fid=act&&act.id,val=act&&act.value;
+  const keep={};$$('input').forEach(i=>{if(i.id)keep[i.id]=i.value});
+  $('#crewname').textContent=r.crew;$('#agent').textContent='Agent '+r.name;
+  $('#mv').innerHTML=vaultSVG({dmg:r.integrity==null?0:100-r.integrity,open:r.cracked,leds:r.locks.map(l=>l.status==='done')});
+  $('#hp').className='hp'+(r.integrity==null?' blind':r.integrity<35?' low':'');$('#hp i').style.width=(r.integrity==null?100:r.integrity)+'%';
+  $('#integ').textContent=r.integrity==null?'Vault integrity: ???':'Vault integrity: '+r.integrity+'%';
+  $('#banners').innerHTML=banners(r);
+  $('#steps').innerHTML=r.locks.map(l=>'<span class="'+(l.status==='done'?'done':l.status==='current'?'cur':'')+'" title="'+esc(l.title)+'"></span>').join('');
+  const run=(r.phase==='running'||r.phase==='police')&&r.frozen===0;
+  let h='';
+  r.locks.forEach((l,li)=>{
+    if(l.status==='done'){h+='<div class="card done-lock">&#9989; Lock '+(li+1)+': '+esc(l.title)+' - opened</div>';return}
+    if(l.status!=='current'){h+='<div class="card done-lock">&#128274; Lock '+(li+1)+': '+esc(l.title)+'</div>';return}
+    h+='<div class="card"><h3 class="gold">Lock '+(li+1)+' of '+r.locks.length+': '+esc(l.title)+' <span class="pill on">'+esc(l.kind)+'</span></h3><div class="story">'+esc(l.story)+'</div>';
+    if(r.phase==='lobby'){h+='<p class="muted">Your pieces appear here when the heist starts.</p></div>';return}
+    if(l.held){h+='<p class="banner">&#128274; HQ is holding this lock for a moment. Wait for the announcement!</p></div>';return}
+    h+='<div class="crewstat">'+l.crew.map(c=>'<span class="pill'+(c.solved?' on':'')+'"><b>'+c.label+'</b> '+(c.solved?'&#10003; ':'')+esc(c.owners.join(' & '))+'</span>').join('')+'</div>';
+    h+=l.mine.map(p=>pieceHTML(p,li,run)).join('');
+    h+='<div class="card piece"><b>&#128273; Lock code</b><p class="muted">'+esc(l.code_help)+'</p><div class="row grow"><input id="code" placeholder="Lock code" autocomplete="off" autocapitalize="off" spellcheck="false"><button data-code="'+li+'"'+(run?'':' disabled')+'>Open the lock</button></div><div class="msg" id="cm"></div></div></div>';
+  });
+  $('#locks').innerHTML=h;
+  $$('input').forEach(i=>{if(keep[i.id]!==undefined)i.value=keep[i.id]});
+  if(fid&&$('#'+fid)){$('#'+fid).focus();try{$('#'+fid).setSelectionRange(val.length,val.length)}catch(e){}}
+  $('#helpbtn').disabled=r.help||r.phase==='lobby';$('#helpbtn').textContent=r.help?'\u270B HQ knows - a referee is coming':'\u{1F198} Call HQ for help';
+  $('#inbox').innerHTML=r.msgs.slice(-4).reverse().map(m=>'<div class="hq">&#128226; <b>HQ:</b> '+esc(m.text)+'</div>').join('');
+  $$('[data-sub]').forEach(b=>b.onclick=async()=>{const [li,j]=b.dataset.sub.split(',');const m=$('#m'+j);const r=await api('/api/piece',{t:TOKEN,lock:+li,piece:+j,answer:$('#ans'+j).value});
+    if(r.ok){last='';poll();toast(r.msg,6000)}else{m.textContent=r.msg;m.className='msg no'}});
+  $$('[data-hint]').forEach(b=>b.onclick=async()=>{const [li,j]=b.dataset.hint.split(',');const r=await api('/api/hint',{t:TOKEN,lock:+li,piece:+j});toast(r.msg,3000);last='';poll()});
+  $$('[data-code]').forEach(b=>b.onclick=async()=>{const r=await api('/api/code',{t:TOKEN,lock:+b.dataset.code,code:$('#code').value});
+    if(r.ok){last='';poll();toast('\u{1F513} '+r.msg,6000)}else{$('#cm').textContent=r.msg;$('#cm').className='msg no'}});
+}
+init();
+</script></body></html>

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Operation Vault - Projector</title>
+<link rel="stylesheet" href="/web/common.css">
+<style>
+body{overflow:hidden;height:100vh;display:flex;flex-direction:column}
+#top{display:flex;align-items:center;gap:20px;padding:10px 24px;border-bottom:1px solid var(--bd)}
+#top img{height:54px}#top h1{font-size:30px;flex:1}
+#status{font:700 18px ui-monospace,monospace;color:var(--mut);text-align:right}
+#clock{font:800 64px ui-monospace,monospace;color:var(--gold);line-height:1;min-width:260px;text-align:right}
+#clock.urgent{color:var(--bad);animation:pulse 1s infinite}#clock.police{color:var(--bad)}
+@keyframes pulse{50%{opacity:.5}}
+#bar{height:8px;background:var(--bd)}#bar i{display:block;height:100%;background:var(--bad);transition:width 1s linear}
+#main{flex:1;display:flex;gap:18px;padding:16px 24px;min-height:0}
+#stage{flex:1;overflow:hidden;position:relative}
+#feed{width:340px;border-left:1px solid var(--bd);padding-left:16px;overflow:hidden;font-size:18px}
+#feed h3{color:var(--mut);font-size:15px;letter-spacing:2px;margin-bottom:8px}
+#feed div{padding:7px 0;border-bottom:1px solid var(--bd);animation:slide .5s}
+@keyframes slide{from{opacity:0;transform:translateX(20px)}}
+.vgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));align-content:start}
+.vcard{position:relative;text-align:center;padding:10px 12px}
+.vcard h3{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vcard .v{width:132px;height:132px;margin:2px auto}
+.vcard .rk{position:absolute;left:10px;top:6px;font:800 26px ui-monospace,monospace;color:var(--mut)}
+.vcard .rk.r1{color:var(--gold)}
+.vcard.cracked{border-color:var(--gold);box-shadow:0 0 26px var(--gold)}
+.vcard.helpme{border-color:var(--warn)}.vcard.frozen{opacity:.6}
+.vcard .pcs{display:flex;justify-content:center;gap:6px;margin-top:6px}
+.sq{width:26px;height:26px;border-radius:6px;border:1px solid var(--bd);font:700 14px/24px ui-monospace,monospace;color:var(--mut)}
+.sq.on{background:var(--ac);color:#06140c;border-color:var(--ac)}
+.lb{display:flex;align-items:center;gap:18px;padding:14px 20px;margin-bottom:10px;font-size:28px}
+.lb .n{font:800 36px ui-monospace,monospace;color:var(--mut);width:56px}.lb .nm{width:340px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb .hp{flex:1;height:26px}.lb .pc{width:110px;text-align:right;font:800 32px ui-monospace,monospace;color:var(--ac)}
+.big{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;text-align:center}
+.big .t{font:800 min(9vw,110px)/1.1 system-ui;color:var(--gold)}
+.spot{display:flex;gap:40px;align-items:center;justify-content:center;height:100%}
+.spot .v{width:min(36vh,360px);height:min(36vh,360px)}.spot h2{font-size:54px;color:var(--gold)}
+.pod{display:flex;gap:26px;align-items:flex-end;justify-content:center;height:100%}
+.pod .p{text-align:center;padding:20px 30px;min-width:260px}.pod .p b{display:block;font-size:34px}
+.pod .p1{height:62%;border-color:var(--gold)}.pod .p2{height:48%}.pod .p3{height:38%}.pod .em{font-size:70px}
+#overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:#000d;z-index:30;text-align:center;padding:30px}
+#overlay .t{font:800 min(8vw,120px)/1.05 system-ui;color:var(--gold);text-shadow:0 0 40px var(--gold)}
+#overlay .s{font-size:min(4vw,46px);margin-top:16px}
+#overlay img{max-height:60vh;max-width:80vw;border-radius:16px;border:4px solid var(--gold)}
+#banner{position:fixed;top:92px;left:50%;transform:translateX(-50%);background:var(--gold);color:#221a00;font:800 34px system-ui;padding:12px 34px;border-radius:14px;z-index:25;display:none;box-shadow:0 8px 30px #000a;max-width:90vw;text-align:center}
+#gate{position:fixed;inset:0;background:#000e;z-index:60;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;font-size:30px;cursor:pointer;text-align:center}
+.flash{animation:flash .5s 6}@keyframes flash{50%{background:#5a0f0f}}
+.conf{position:fixed;top:-40px;font-size:30px;z-index:31;animation:fall linear forwards}@keyframes fall{to{transform:translateY(115vh) rotate(540deg)}}
+#blindtag{position:absolute;right:0;top:0;font:800 22px system-ui;color:var(--warn);z-index:2}
+</style></head>
+<body>
+<div id="gate"><div>&#128266; <b>Click anywhere to start the show</b></div><div class="muted">This enables the sound effects</div></div>
+<div id="top"><img id="logo" hidden alt=""><h1 id="title">OPERATION VAULT</h1><div id="status"></div><div id="clock">--:--</div></div>
+<div id="bar"><i id="barfill" style="width:0"></i></div>
+<div id="banner"></div><div id="overlay"></div>
+<div id="main"><div id="stage"></div><div id="feed"><h3>LIVE FEED</h3><div class="muted">Waiting for the first move...</div></div></div>
+<script src="/web/common.js"></script>
+<script>
+const ICON={piece:'&#128295;',lock:'&#128275;',first:'&#129656;',crack:'&#128176;',hint:'&#128161;',help:'&#127384;',siren:'&#128680;',meme:'&#129313;',start:'&#128640;',end:'&#127937;',x2:'&#9889;',blind:'&#128374;',announce:'&#128226;',pause:'&#9208;',resume:'&#9654;',police:'&#128660;'};
+let since=-1,feed=[],B=null,base={rem:0,at:0,run:false},hits={},lastSec=-1,winnerShown=false;
+function banner(html,ms){const b=$('#banner');b.innerHTML=html;b.style.display='block';clearTimeout(banner.h);banner.h=setTimeout(()=>b.style.display='none',ms||4000)}
+function overlay(html,ms){const o=$('#overlay');o.innerHTML=html;o.style.display='flex';clearTimeout(overlay.h);overlay.h=setTimeout(()=>o.style.display='none',ms||6000)}
+function confetti(n){for(let i=0;i<n;i++){const s=document.createElement('span');s.className='conf';s.textContent=['\u{1F389}','\u{1F38A}','\u2B50','\u{1F4B0}'][i%4];s.style.left=Math.random()*100+'vw';s.style.animationDuration=(2.5+Math.random()*3)+'s';s.style.animationDelay=Math.random()*1.5+'s';document.body.appendChild(s);setTimeout(()=>s.remove(),8000)}}
+function onEvent(e,silent){
+  feed.unshift(e);feed=feed.slice(0,11);
+  if(silent)return;
+  Sound.play(e.sfx);
+  if(e.crew&&['piece','lock','first'].includes(e.type))hits[e.crew]=Date.now();
+  if(e.type==='crack'&&e.x&&e.x.winner){winnerShown=true;confetti(70);overlay('<div class="t">&#128275; VAULT CRACKED!</div><div class="s">'+esc(e.crew)+' wins everything! &#128176;</div>',9000)}
+  else if(e.type==='first')banner('&#129656; FIRST BREACH: '+esc(e.crew)+'!',4500);
+  else if(e.type==='meme'){if(e.x&&e.x.img)overlay('<img src="'+esc(e.x.img)+'" alt=""><div class="s">'+esc(e.text)+'</div>',5000);else banner('&#129313; '+esc(e.text),4500)}
+  else if(e.type==='announce')banner('&#128226; '+esc(e.text),8000);
+  else if(e.type==='siren'||e.type==='police'){document.body.classList.add('flash');setTimeout(()=>document.body.classList.remove('flash'),3200);banner('&#128680; '+esc(e.text),4500)}
+  else if(e.type==='x2')banner('&#9889; DOUBLE DAMAGE! &#9889;',4500);
+  else if(e.type==='blind')banner('&#128374; BLACKOUT! Scoreboard in witness protection',5000);
+  else if(e.type==='start')banner('&#128640; THE HEIST BEGINS!',5000);
+  else if(e.type==='end')banner('&#127937; TIME! The heist is over',6000);
+}
+function vcard(c,blind){
+  const hit=hits[c.name]&&Date.now()-hits[c.name]<900?' hit shake':'';
+  const pcs=c.pieces?c.pieces.map((s,i)=>'<span class="sq'+(s?' on':'')+'">'+'ABC'[i]+'</span>').join(''):'';
+  const low=!blind&&c.integrity<35?' low':'';
+  return '<div class="card vcard'+(c.cracked?' cracked':'')+(c.help?' helpme':'')+(c.frozen?' frozen':'')+hit+'">'+
+   (c.rank?'<div class="rk'+(c.rank===1?' r1':'')+'">#'+c.rank+'</div>':'')+'<h3>'+esc(c.name)+'</h3>'+
+   '<div class="v">'+vaultSVG({dmg:blind?0:100-c.integrity,open:c.cracked,leds:c.leds||[false,false,false,false]})+'</div>'+
+   '<div class="hp'+(blind&&!c.cracked?' blind':low)+'"><i style="width:'+(blind&&!c.cracked?100:c.integrity)+'%"></i></div>'+
+   '<div class="meta">'+(blind&&!c.cracked?'Integrity ???':'Integrity '+c.integrity+'% &middot; '+(c.cracked?'CRACKED':'Lock '+(c.cur+1)+'/'+B.nlocks))+(c.help?' &middot; &#127384;':'')+'</div>'+
+   '<div class="pcs">'+pcs+'</div></div>';
+}
+function scene(b){
+  const s=b.scene||{name:'vaults'},blind=b.blind>0,cs=b.crews;
+  const sorted=[...cs].sort((a,c)=>(a.rank||99)-(c.rank||99));
+  if(s.name==='announce')return '<div class="big"><div class="t">'+esc(s.text||'')+'</div></div>';
+  if(s.name==='podium'){
+    const p=b.podium||[];if(!p.length)return '<div class="big"><div class="t">&#127937; Finished!</div></div>';
+    const med=['&#129351;','&#129352;','&#129353;'];
+    if(!winnerShown){winnerShown=true;confetti(80);Sound.play('crack')}
+    return '<div class="pod">'+[1,0,2].filter(i=>p[i]).map(i=>'<div class="card p p'+(i+1)+'"><div class="em">'+med[i]+'</div><b>'+esc(p[i])+'</b></div>').join('')+'</div>';
+  }
+  if(s.name==='spotlight'){
+    const c=cs.find(x=>x.id===s.crew)||sorted[0];if(!c)return '';
+    return '<div class="spot"><div class="v">'+vaultSVG({dmg:blind?0:100-c.integrity,open:c.cracked,leds:c.leds||[false,false,false,false]})+'</div><div><h2>'+esc(c.name)+'</h2><p style="font-size:34px">'+(blind?'Integrity ???':'Integrity '+c.integrity+'%')+'<br>'+(c.cracked?'CRACKED!':'Lock '+((c.cur||0)+1)+' of '+b.nlocks)+'</p><div class="pcs" style="display:flex;gap:10px">'+(c.pieces||[]).map((x,i)=>'<span class="sq'+(x?' on':'')+'" style="width:46px;height:46px;font-size:24px;line-height:44px">'+'ABC'[i]+'</span>').join('')+'</div></div></div>';
+  }
+  if(s.name==='leaderboard'){
+    return sorted.map(c=>'<div class="card lb"><span class="n">'+(c.rank?'#'+c.rank:'?')+'</span><span class="nm">'+esc(c.name)+'</span><div class="hp'+(blind&&!c.cracked?' blind':'')+'"><i style="width:'+(c.integrity==null?100:c.integrity)+'%"></i></div><span class="pc">'+(blind&&!c.cracked?'???':(c.cracked?'&#128176;':c.integrity+'%'))+'</span></div>').join('')||'<div class="big muted">No crews yet</div>';
+  }
+  if(!cs.length)return '<div class="big"><div class="t" style="font-size:60px">&#128274;</div><p class="muted" style="font-size:28px">Waiting for crews to join...</p></div>';
+  const ordered=b.phase==='lobby'?cs:sorted;
+  return (blind?'<div id="blindtag">&#128374; BLACKOUT '+fmt(b.blind)+'</div>':'')+'<div class="vgrid">'+ordered.map(c=>vcard(c,blind)).join('')+'</div>';
+}
+function render(b){
+  B=b;
+  $('#stage').innerHTML=scene(b);
+  $('#feed').innerHTML='<h3>LIVE FEED</h3>'+(feed.length?feed.map(e=>'<div>'+(ICON[e.type]||'')+' '+esc(e.text)+'</div>').join(''):'<div class="muted">Waiting for the first move...</div>');
+  const online=b.crews.reduce((a,c)=>a+c.online,0),total=b.crews.reduce((a,c)=>a+c.size,0);
+  const st={lobby:'WAITING FOR AGENTS<br>'+online+' / '+total+' online',running:'HEIST IN PROGRESS'+(b.mult>1?' &middot; &#9889; x'+b.mult+' ('+b.mult_left+'s)':''),paused:'&#9208; PAUSED BY HQ',police:'&#128660; POLICE ARRIVING',over:'&#127937; FINISHED'}[b.phase];
+  $('#status').innerHTML=st;
+  base={rem:b.phase==='police'?b.police:b.remaining,at:performance.now(),run:b.phase==='running'||b.phase==='police'};
+  $('#clock').classList.toggle('police',b.phase==='police');
+  $('#barfill').style.width=(b.dur?Math.min(100,(1-b.remaining/b.dur)*100):0)+'%';
+}
+function clock(){
+  if(!B)return;
+  let rem=base.rem-(base.run?(performance.now()-base.at)/1000:0);rem=Math.max(0,rem);
+  const el=$('#clock');el.textContent=fmt(rem);
+  const urgent=B.phase==='running'&&rem<=60;el.classList.toggle('urgent',urgent);
+  if(B.phase==='police'&&Math.floor(rem)!==lastSec&&rem<=10){lastSec=Math.floor(rem);Sound.play('tick')}
+  if(urgent&&rem<=10&&Math.floor(rem)!==lastSec){lastSec=Math.floor(rem);Sound.play('tick')}
+}
+async function poll(){
+  const b=await api('/api/board?since='+since);
+  if(!b.ok){$('#status').textContent='Connection lost...';return}
+  const first=since<0;
+  (b.events||[]).forEach(e=>onEvent(e,first));
+  since=b.seq;render(b);
+}
+$('#gate').onclick=async()=>{await Sound.init();$('#gate').remove();Sound.play('hint')};
+loadTheme().then(p=>{if(p.logo){$('#logo').src=p.logo;$('#logo').hidden=false}$('#title').textContent=(p.event||'Operation Vault').toUpperCase()+' \u00b7 '+(p.club||'')+(p.level?' \u00b7 '+p.level:'')});
+setInterval(poll,1000);setInterval(clock,250);poll();
+</script></body></html>

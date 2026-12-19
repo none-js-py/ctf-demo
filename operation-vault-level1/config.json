@@ -1,0 +1,19 @@
+{
+  "event_name": "Operation Vault",
+  "club_name": "Algorithmics Agadir",
+  "level": 1,
+  "port": 8000,
+  "admin_password": "admin2026",
+  "referee_password": "referee2026",
+  "duration_minutes": 100,
+  "police_seconds": 180,
+  "stuck_yellow_minutes": 10,
+  "stuck_red_minutes": 15,
+  "hint_costs": [
+    1,
+    2,
+    4
+  ],
+  "accent": "#3ddc84",
+  "gold": "#f5c542"
+}
